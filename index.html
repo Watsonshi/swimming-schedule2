@@ -41,7 +41,7 @@
 
     <!-- 控制列 -->
     <section class="bg-white shadow p-4 rounded-2xl mb-6">
-      <div class="grid grid-cols-2 md:grid-cols-6 gap-4 items-end">
+      <div class="grid grid-cols-2 md:grid-cols-4 lg:grid-cols-8 gap-4 items-end">
         <label class="block text-sm">轉換秒數
           <input id="turnover" type="number" value="10" min="0" step="1" class="mt-1 w-full border p-2 rounded">
         </label>
@@ -62,8 +62,20 @@
             <option value="d3">第三天（114/09/21，日：83–136）</option>
           </select>
         </label>
-        <label class="block text-sm">快速跳轉
-          <select id="jumpSelect" class="mt-1 w-full border p-2 rounded text-sm"></select>
+        <label class="block text-sm">年齡組篩選
+          <select id="ageGroupSelect" class="mt-1 w-full border p-2 rounded text-sm">
+            <option value="">全部年齡組</option>
+          </select>
+        </label>
+        <label class="block text-sm">性別篩選
+          <select id="genderSelect" class="mt-1 w-full border p-2 rounded text-sm">
+            <option value="">全部性別</option>
+          </select>
+        </label>
+        <label class="block text-sm">比賽項目篩選
+          <select id="eventTypeSelect" class="mt-1 w-full border p-2 rounded text-sm">
+            <option value="">全部項目</option>
+          </select>
         </label>
       </div>
     </section>
@@ -187,7 +199,7 @@
       arr.forEach(g => { g.dayKey = dayKeyOfEvent(g.eventNo); g.dayLabel = dayLabelOfKey(g.dayKey); });
       arr.sort((a,b) => a.eventNo - b.eventNo || a.heatNum - b.heatNum);
       groups = arr;
-      updateJumpSelect();
+      updateFilterOptions();
     }
 
     // ===== 預設Excel檔案載入 =====
@@ -257,6 +269,9 @@
       tbody.innerHTML = '';
 
       const daySel = document.getElementById('daySelect').value;
+      const ageGroupSel = document.getElementById('ageGroupSelect').value;
+      const genderSel = document.getElementById('genderSelect').value;
+      const eventTypeSel = document.getElementById('eventTypeSelect').value;
       const base = new Date();
       const turnover = parseInt(document.getElementById('turnover').value || '10', 10);
       const Ls = parseTimeInputToDate(base, document.getElementById('lunchStart').value);
@@ -289,7 +304,13 @@
         }
       });
 
-      const view = daySel ? groups.filter(g=>g.dayKey===daySel) : groups.slice();
+      let view = groups.slice();
+      
+      // 應用篩選條件
+      if (daySel) view = view.filter(g => g.dayKey === daySel);
+      if (ageGroupSel) view = view.filter(g => g.ageGroup === ageGroupSel);
+      if (genderSel) view = view.filter(g => g.gender === genderSel);
+      if (eventTypeSel) view = view.filter(g => g.eventType === eventTypeSel);
       let cursor = null; // 將在每天開始時設定
       let currentDay = '';
       
@@ -301,7 +322,7 @@
 
       function appendDayHeader(label){
         const tr = document.createElement('tr');
-        tr.innerHTML = `<td colspan="10" class="day-header font-semibold px-3 py-2">${label}</td>`;
+        tr.innerHTML = `<td colspan="9" class="day-header font-semibold px-3 py-2">${label}</td>`;
         tbody.appendChild(tr);
         const sub = document.createElement('tr');
         sub.className = 'day-subhead text-xs';
@@ -314,7 +335,6 @@
           <td class="px-3 py-1">平均成績</td>
           <td class="px-3 py-1">預估開始</td>
           <td class="px-3 py-1">預估結束</td>
-          <td class="px-3 py-1">實際開始</td>
           <td class="px-3 py-1">實際結束</td>`;
         tbody.appendChild(sub);
       }
@@ -348,14 +368,12 @@
           <td class="px-3 py-2 font-mono">${mmss(g.avgSeconds)}</td>
           <td class="px-3 py-2 font-mono">${fmtHM(g.scheduledStart)}</td>
           <td class="px-3 py-2 font-mono">${fmtHM(g.scheduledEnd)}</td>
-          <td class="px-3 py-1"><input type="time" class="actualStart border rounded px-2 py-1" value="${g.actualStart?fmtHM(g.actualStart):''}"></td>
           <td class="px-3 py-1"><input type="time" class="actualEnd border rounded px-2 py-1" value="${g.actualEnd?fmtHM(g.actualEnd):''}"></td>`;
         tbody.appendChild(tr);
       }
 
       attachRowHandlers();
       refreshHighlight();
-      updateJumpSelect();
     }
 
     function mmss(s){ if (s==null || isNaN(s)) return ''; const mm = Math.floor(s/60); const ss = (s - mm*60).toFixed(2).padStart(5,'0'); return `${pad2(mm)}:${ss}`; }
@@ -367,10 +385,8 @@
       document.querySelectorAll('#scheduleBody tr').forEach(tr => {
         const gi = +tr.dataset.gindex; if (isNaN(gi)) return;
         const g = groups[gi];
-        const as = tr.querySelector('input.actualStart');
         const ae = tr.querySelector('input.actualEnd');
         function setActual(which, hhmm){ if (!hhmm){ g[which] = undefined; return; } let d = parseTimeInputToDate(new Date(), hhmm); d = moveOutOfLunch(d, Ls, Le); g[which] = d; }
-        if (as) as.addEventListener('change', e=>{ setActual('actualStart', e.target.value); recomputeSchedule(); });
         if (ae) ae.addEventListener('change', e=>{ setActual('actualEnd', e.target.value); recomputeSchedule(); });
       });
     }
@@ -389,12 +405,39 @@
       });
     }
 
-    function updateJumpSelect(){
-      const sel = document.getElementById('jumpSelect'); sel.innerHTML = '';
-      const daySel = document.getElementById('daySelect').value;
-      const src = daySel ? groups.filter(g=>g.dayKey===daySel) : groups;
-      src.forEach((g)=>{ const opt=document.createElement('option'); opt.value=`${g.eventNo}|${g.heatNum}/${g.heatTotal}`; opt.textContent=`${g.dayLabel} 項次${g.eventNo} 組${g.heatNum}/${g.heatTotal}`; sel.appendChild(opt); });
-      sel.onchange = function(){ const val=this.value; if(!val) return; const [ev, heat]=val.split('|'); const [hn, ht]=heat.split('/'); const row=document.getElementById(`row-${ev}-${hn}-${ht}`); if(row){ row.scrollIntoView({behavior:'smooth',block:'center'}); row.classList.add('bg-yellow-100'); setTimeout(()=>row.classList.remove('bg-yellow-100'),1500); } };
+    function updateFilterOptions(){
+      // 更新年齡組選項
+      const ageGroupSelect = document.getElementById('ageGroupSelect');
+      const ageGroups = [...new Set(groups.map(g => g.ageGroup).filter(a => a))].sort();
+      ageGroupSelect.innerHTML = '<option value="">全部年齡組</option>';
+      ageGroups.forEach(age => {
+        const opt = document.createElement('option');
+        opt.value = age;
+        opt.textContent = age;
+        ageGroupSelect.appendChild(opt);
+      });
+
+      // 更新性別選項
+      const genderSelect = document.getElementById('genderSelect');
+      const genders = [...new Set(groups.map(g => g.gender).filter(g => g))].sort();
+      genderSelect.innerHTML = '<option value="">全部性別</option>';
+      genders.forEach(gender => {
+        const opt = document.createElement('option');
+        opt.value = gender;
+        opt.textContent = gender;
+        genderSelect.appendChild(opt);
+      });
+
+      // 更新比賽項目選項
+      const eventTypeSelect = document.getElementById('eventTypeSelect');
+      const eventTypes = [...new Set(groups.map(g => g.eventType).filter(e => e))].sort();
+      eventTypeSelect.innerHTML = '<option value="">全部項目</option>';
+      eventTypes.forEach(eventType => {
+        const opt = document.createElement('option');
+        opt.value = eventType;
+        opt.textContent = eventType;
+        eventTypeSelect.appendChild(opt);
+      });
     }
 
     // ===== 綁定事件與時鐘 =====
@@ -425,7 +468,7 @@
     });
     
     // 控制項變更事件
-    ;['turnover','lunchStart','lunchEnd','fallback','daySelect'].forEach(id=>{ 
+    ;['turnover','lunchStart','lunchEnd','fallback','daySelect','ageGroupSelect','genderSelect','eventTypeSelect'].forEach(id=>{ 
       document.getElementById(id).addEventListener('change', ()=>{ 
         if(groups.length) recomputeSchedule(); 
       }); 
