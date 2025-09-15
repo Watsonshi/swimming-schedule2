@@ -1,0 +1,52 @@
+🏊‍♂️ 游泳比賽時間表 - GitHub Pages 快速部署
+
+✅ 準備完成！您的部署資料夾包含：
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+📁 檔案清單：
+├── index.html          (主要網頁檔案)
+├── 解析結果.xlsx       (示例Excel資料)
+├── README.md           (專案說明文件)
+├── .gitignore          (Git忽略檔案)
+├── 部署指南.md         (詳細部署步驟)
+└── 本地測試.bat        (本地測試服務器)
+
+🎯 接下來的步驟：
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+1. 【創建GitHub倉庫】
+   → 訪問 https://github.com
+   → 點擊右上角 + → New repository
+   → 倉庫名稱：swimming-schedule (或您喜歡的名稱)
+   → 設為 Public
+   → 勾選 "Add a README file"
+   → 點擊 Create repository
+
+2. 【上傳檔案】
+   → 在新倉庫頁面點擊 "uploading an existing file"
+   → 將本資料夾的所有檔案拖拽上傳
+   → 提交訊息：初始部署：游泳比賽時間表
+   → 點擊 Commit changes
+
+3. 【啟用GitHub Pages】
+   → 點擊倉庫的 Settings 標籤
+   → 左側選單找到 Pages
+   → Source 選擇 "Deploy from a branch"
+   → Branch 選擇 "main"
+   → 點擊 Save
+
+4. 【訪問網站】
+   → 等待1-2分鐘
+   → 訪問：https://yourusername.github.io/swimming-schedule
+   → 網頁會自動載入Excel資料！
+
+🔧 本地測試：
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+雙擊 "本地測試.bat" 即可在本地測試網站
+訪問：http://localhost:8000
+
+💡 更新資料：
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+只需在GitHub倉庫中替換 "解析結果.xlsx" 檔案即可！
+
+🎉 部署完成後，您將擁有一個專業的線上游泳比賽時間表系統！

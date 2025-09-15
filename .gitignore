@@ -1,0 +1,24 @@
+# 系統檔案
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# 編輯器檔案
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+
+# 暫存檔案
+*.tmp
+*.temp
+*.bak
+
+# 日誌檔案
+*.log
+
+# 不需要版本控制的Excel檔案（如果有多個版本）
+# 取消註解下行如果您不想追蹤Excel檔案變更
+# *.xlsx
+# *.xls

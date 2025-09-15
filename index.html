@@ -1,0 +1,447 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>游泳比賽動態時間表（支援 XLSX / 實際時間可見 / 天數分組）</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
+  <style>
+    .tick { animation: tick 1s steps(1, end) infinite; }
+    @keyframes tick { 50% { opacity: .6 } }
+    input[type="time"]::-webkit-calendar-picker-indicator { filter: invert(0.5); }
+
+    /* ===== 可讀性強化：標題與表頭對比 ===== */
+    header h1 { color: #0f172a; }              /* 深藍黑 */
+    header h1 span { color: #334155; }
+    thead th { background-color: #0f172a !important; color: #f8fafc !important; } /* 深底淺字 */
+
+    /* 分日區塊標題（第一天／第二天／第三天） */
+    .day-header { background: #1d4ed8; color: #ffffff; }  /* 藍底白字，提高對比 */
+    .day-subhead { background: #e2e8f0; color: #0f172a; } /* 淺灰藍表頭列 */
+
+    /* 滑鼠懸停列更顯眼 */
+    #scheduleBody tr:hover, .day-table tbody tr:hover { background-color: #bfdbfe !important; }
+
+    /* 目前進行中：黃色底＋左框 */
+    .current-row { background-color: #fef3c7 !important; box-shadow: inset 4px 0 0 #f59e0b; }
+  </style>
+</head>
+<body class="bg-gray-50 font-sans text-slate-800">
+  <div class="max-w-7xl mx-auto p-4">
+    <header class="flex flex-col sm:flex-row sm:items-end gap-4 sm:gap-6 mb-6">
+      <h1 class="text-2xl sm:text-3xl font-bold">🏊‍♂️ 游泳比賽動態時間表
+        <span class="ml-2 text-sm sm:text-base">（即時動態 / 天數分組）</span>
+      </h1>
+      <div class="sm:ml-auto text-right">
+        <div class="text-sm text-slate-500">現在時間</div>
+        <div id="now" class="font-mono text-xl tick">--:--:--</div>
+      </div>
+    </header>
+
+    <!-- 控制列 -->
+    <section class="bg-white shadow p-4 rounded-2xl mb-6">
+      <div class="grid grid-cols-2 md:grid-cols-6 gap-4 items-end">
+        <label class="block text-sm">轉換秒數
+          <input id="turnover" type="number" value="10" min="0" step="1" class="mt-1 w-full border p-2 rounded">
+        </label>
+        <label class="block text-sm">午休開始
+          <input id="lunchStart" type="time" value="12:00" class="mt-1 w-full border p-2 rounded">
+        </label>
+        <label class="block text-sm">午休結束
+          <input id="lunchEnd" type="time" value="13:30" class="mt-1 w-full border p-2 rounded">
+        </label>
+        <label class="block text-sm">無成績預設（mm:ss）
+          <input id="fallback" type="text" value="06:00" class="mt-1 w-full border p-2 rounded">
+        </label>
+        <label class="block text-sm">天數篩選
+          <select id="daySelect" class="mt-1 w-full border p-2 rounded text-sm">
+            <option value="">全部</option>
+            <option value="d1">第一天（114/09/19，五：1–28）</option>
+            <option value="d2">第二天（114/09/20，六：29–82）</option>
+            <option value="d3">第三天（114/09/21，日：83–136）</option>
+          </select>
+        </label>
+        <label class="block text-sm">快速跳轉
+          <select id="jumpSelect" class="mt-1 w-full border p-2 rounded text-sm"></select>
+        </label>
+      </div>
+    </section>
+
+    <!-- 檔案上傳 -->
+    <div class="mb-6">
+      <div class="flex gap-4 items-center mb-2">
+        <button id="loadDefaultBtn" class="bg-blue-600 hover:bg-blue-700 text-white px-4 py-2 rounded text-sm">
+          載入預設賽程
+        </button>
+        <span class="text-sm text-slate-500">或</span>
+        <input type="file" id="fileInput" accept=".xlsx,.xls,.csv" class="block w-full text-sm">
+      </div>
+      <p class="text-xs text-slate-500">點擊「載入預設賽程」自動載入 <code>解析結果.xlsx</code>，或手動選擇其他Excel檔案。</p>
+    </div>
+
+    <!-- 單表格（含分日小節） -->
+    <div class="overflow-x-auto bg-white rounded-2xl shadow">
+      <table class="min-w-full day-table">
+        <thead class="text-sm">
+        </thead>
+        <tbody id="scheduleBody" class="text-sm divide-y"></tbody>
+      </table>
+    </div>
+  </div>
+
+  <script>
+    // ===== 工具函式 =====
+    const pad2 = n => String(n).padStart(2,'0');
+    const fmtHM = d => `${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
+    const fmtHMS = d => `${pad2(d.getHours())}:${pad2(d.getMinutes())}:${pad2(d.getSeconds())}`;
+
+    function parseMmSs(str){
+      if (!str) return null;
+      const m = String(str).trim().match(/^(\d{1,2}):(\d{2})(?:\.(\d{1,2}))?$/);
+      if (!m) return null;
+      const min = +m[1], sec = +m[2];
+      const cs = m[3] ? +m[3].padEnd(2,'0') : 0;
+      return min*60 + sec + cs/100;
+    }
+    function parseTimeInputToDate(base, hhmm){ const [h,m] = hhmm.split(':').map(Number); const d = new Date(base); d.setHours(h,m,0,0); return d; }
+    function addSeconds(d, s){ const nd = new Date(d); nd.setSeconds(nd.getSeconds()+s); return nd; }
+    function moveOutOfLunch(d, Ls, Le){ return (d>=Ls && d<Le) ? new Date(Le) : d; }
+    function addSecondsSkippingLunch(start, secs, Ls, Le){ let s = moveOutOfLunch(new Date(start), Ls, Le); let e = addSeconds(s, secs); if (s < Ls && e > Ls){ const before = (Ls - s)/1000; const remain = secs - before; e = addSeconds(Le, remain); } else if (s >= Ls && s < Le){ e = addSeconds(Le, secs); } return e; }
+    function advanceCursor(prevEnd, turnover, Ls, Le){ return moveOutOfLunch(addSeconds(prevEnd, turnover), Ls, Le); }
+
+    // ===== 全域資料 =====
+    let groups = []; // 每組：{eventNo, heatNum, heatTotal, ageGroup, gender, eventType, times[], avgSeconds, dayKey, dayLabel, actualStart?, actualEnd?, scheduledStart, scheduledEnd}
+    const REQUIRED_HEADERS = ['項次','組次','年齡組','性別','比賽項目','水道','姓名','單位','報名成績'];
+
+    // 天數對應規則
+    const DAY_RULES = [
+      { key: 'd1', label: '第一天（114/09/19，五）', start: 1,  end: 28 },
+      { key: 'd2', label: '第二天（114/09/20，六）', start: 29, end: 82 },
+      { key: 'd3', label: '第三天（114/09/21，日）', start: 83, end: 136 },
+    ];
+    function dayKeyOfEvent(ev){ for(const d of DAY_RULES){ if(ev>=d.start && ev<=d.end) return d.key; } return ''; }
+    function dayLabelOfKey(k){ const d = DAY_RULES.find(x=>x.key===k); return d? d.label : ''; }
+
+    // ===== 標題列偵測（支援 CSV 或任意 XLSX 分頁） =====
+    function findHeaderIdx2D(rows2D){
+      const maxScan = Math.min(rows2D.length, 30);
+      for (let i=0;i<maxScan;i++){
+        const cols = rows2D[i].map(c => String(c ?? '').trim());
+        let hit = 0; for(const need of REQUIRED_HEADERS){ if(cols.includes(need)) hit++; }
+        if (hit >= 6) return i; // 至少命中 6 欄位即視為表頭
+      }
+      return -1;
+    }
+    function rows2DToObjects(rows2D){
+      const hi = findHeaderIdx2D(rows2D);
+      if (hi === -1) throw new Error('找不到標題列：未檢出「項次、組次、年齡組…」等欄位');
+      const header = rows2D[hi].map(c => String(c ?? '').trim());
+      const objs = [];
+      for (let r = hi+1; r < rows2D.length; r++){
+        const row = rows2D[r]; if (!row || row.length === 0) continue;
+        const obj = {}; for (let c=0; c<header.length; c++) obj[header[c]] = (row[c] ?? '').toString();
+        objs.push(obj);
+      }
+      return objs;
+    }
+
+    // ===== 由列資料建 groups =====
+    function buildGroupsFromRows(rows){
+      const map = new Map();
+      for (const r of rows){
+        const eventNo = parseInt((r['項次'] ?? '').toString().trim() || '0', 10);
+        const heatStr = (r['組次'] ?? '').toString().trim();
+        const age = (r['年齡組'] ?? '').toString().trim();
+        const gender = (r['性別'] ?? '').toString().trim();
+        const eventType = (r['比賽項目'] ?? '').toString().trim();
+        const tSec = parseMmSs((r['報名成績'] ?? '').toString().trim());
+        const [numStr, totalStr] = heatStr.split('/');
+        const heatNum = parseInt(numStr || '0', 10), heatTotal = parseInt(totalStr || '0', 10);
+        const key = `${eventNo}|${heatNum}/${heatTotal}`;
+        if (!map.has(key)) map.set(key, {eventNo, heatNum, heatTotal, ageGroup: age, gender, eventType, times: []});
+        if (tSec != null) map.get(key).times.push(tSec);
+      }
+      const fallback = parseMmSs(document.getElementById('fallback').value) ?? 360;
+      const arr = Array.from(map.values()).map(g => ({
+        ...g,
+        avgSeconds: g.times.length ? g.times.reduce((a,b)=>a+b,0)/g.times.length : null, // 先設為null，稍後處理
+      }));
+      
+      // 為無成績組別指派同項次其他組別的平均時間
+      arr.forEach(g => {
+        if (g.avgSeconds === null) { // 無成績組別
+          const sameEventGroups = arr.filter(other => 
+            other.eventNo === g.eventNo && other.avgSeconds !== null
+          );
+          if (sameEventGroups.length > 0) {
+            // 使用同項次有成績組別的平均時間
+            const totalAvg = sameEventGroups.reduce((sum, group) => sum + group.avgSeconds, 0) / sameEventGroups.length;
+            g.avgSeconds = totalAvg;
+          } else {
+            // 整個項次都無成績時使用預設值
+            g.avgSeconds = fallback;
+          }
+        }
+      });
+      arr.forEach(g => { g.dayKey = dayKeyOfEvent(g.eventNo); g.dayLabel = dayLabelOfKey(g.dayKey); });
+      arr.sort((a,b) => a.eventNo - b.eventNo || a.heatNum - b.heatNum);
+      groups = arr;
+      updateJumpSelect();
+    }
+
+    // ===== 預設Excel檔案載入 =====
+    async function loadDefaultExcel(fileName = '解析結果.xlsx') {
+      try {
+        const response = await fetch(fileName);
+        if (!response.ok) {
+          throw new Error(`HTTP ${response.status}: ${response.statusText}`);
+        }
+        const arrayBuffer = await response.arrayBuffer();
+        const wb = XLSX.read(arrayBuffer, {type:'array'});
+        const sheetName = wb.SheetNames.includes('All') ? 'All' : wb.SheetNames[0];
+        const ws = wb.Sheets[sheetName];
+        let rows = XLSX.utils.sheet_to_json(ws, {defval:''});
+        if (!rows.length || !(rows[0] && '項次' in rows[0])){
+          const rows2D = XLSX.utils.sheet_to_json(ws, {header:1, defval:''});
+          rows = rows2DToObjects(rows2D);
+        }
+        buildGroupsFromRows(rows);
+        recomputeSchedule();
+        return true;
+      } catch (error) {
+        console.error('載入預設Excel失敗:', error);
+        let errorMsg = `載入預設賽程失敗：${error.message}`;
+        
+        if (error.message.includes('Failed to fetch') || error.message.includes('NetworkError')) {
+          errorMsg += '\n\n可能原因：\n1. 請確認同目錄下有 解析結果.xlsx 檔案\n2. 如果是本地開啟，請使用 HTTP 服務器\n3. 建議執行：python -m http.server 8000';
+        }
+        
+        alert(errorMsg);
+        return false;
+      }
+    }
+
+    // ===== 檔案讀取（XLSX/CSV） =====
+    async function handleFile(file){
+      const name = file.name.toLowerCase();
+      if (name.endsWith('.csv')){
+        const text = await file.text();
+        const rows2D = parseCSV(text);
+        const objs = rows2DToObjects(rows2D);
+        buildGroupsFromRows(objs);
+        recomputeSchedule();
+        return;
+      }
+      // XLSX
+      const buf = await file.arrayBuffer();
+      const wb = XLSX.read(buf, {type:'array'});
+      const sheetName = wb.SheetNames.includes('All') ? 'All' : wb.SheetNames[0];
+      const ws = wb.Sheets[sheetName];
+      let rows = XLSX.utils.sheet_to_json(ws, {defval:''});
+      if (!rows.length || !(rows[0] && '項次' in rows[0])){
+        const rows2D = XLSX.utils.sheet_to_json(ws, {header:1, defval:''});
+        rows = rows2DToObjects(rows2D);
+      }
+      buildGroupsFromRows(rows);
+      recomputeSchedule();
+    }
+
+    // 簡易 CSV 解析
+    function parseCSV(text){ const rows=[]; let i=0, field='', row=[], inQ=false; while(i<text.length){ const c=text[i]; if(inQ){ if(c==='"'){ if(text[i+1]==='"'){ field+='"'; i++; } else inQ=false; } else field+=c; } else { if(c==='"') inQ=true; else if(c===','){ row.push(field); field=''; } else if(c==='\n'||c==='\r'){ if(c==='\r'&&text[i+1]==='\n') i++; row.push(field); field=''; if(row.length>1 || row[0] !== '') rows.push(row); row=[]; } else field+=c; } i++; } row.push(field); if(row.length) rows.push(row); return rows; }
+
+    // ===== 排程與渲染（單表格＋分日小節） =====
+    function recomputeSchedule(){
+      if (!groups.length) return;
+      const tbody = document.getElementById('scheduleBody');
+      tbody.innerHTML = '';
+
+      const daySel = document.getElementById('daySelect').value;
+      const base = new Date();
+      const turnover = parseInt(document.getElementById('turnover').value || '10', 10);
+      const Ls = parseTimeInputToDate(base, document.getElementById('lunchStart').value);
+      const Le = parseTimeInputToDate(base, document.getElementById('lunchEnd').value);
+      const fallbackNow = (function(){ const v=document.getElementById('fallback').value; const s=parseMmSs(v); return s==null?360:s; })();
+
+      // 更新每組平均（保持同項次參考邏輯）
+      groups.forEach(g=>{ 
+        if(g.times && g.times.length){ 
+          const sum=g.times.reduce((a,b)=>a+b,0); 
+          g.avgSeconds = sum/g.times.length; 
+        } 
+        // 無成績組別不在這裡處理，保持原有的同項次參考時間
+      });
+      
+      // 為無成績組別重新計算同項次參考時間（因為有成績組別的平均可能已更新）
+      groups.forEach(g => {
+        if (!g.times || g.times.length === 0) { // 無成績組別
+          const sameEventGroups = groups.filter(other => 
+            other.eventNo === g.eventNo && other.times && other.times.length > 0
+          );
+          if (sameEventGroups.length > 0) {
+            // 使用同項次有成績組別的平均時間
+            const totalAvg = sameEventGroups.reduce((sum, group) => sum + group.avgSeconds, 0) / sameEventGroups.length;
+            g.avgSeconds = totalAvg;
+          } else {
+            // 整個項次都無成績時使用預設值
+            g.avgSeconds = fallbackNow;
+          }
+        }
+      });
+
+      const view = daySel ? groups.filter(g=>g.dayKey===daySel) : groups.slice();
+      let cursor = null; // 將在每天開始時設定
+      let currentDay = '';
+      
+      // 各天的開始時間設定
+      function getDayStartTime(dayKey) {
+        if (dayKey === 'd1') return '09:00'; // 第一天 09:00
+        return '08:15'; // 第二、三天 08:15
+      }
+
+      function appendDayHeader(label){
+        const tr = document.createElement('tr');
+        tr.innerHTML = `<td colspan="10" class="day-header font-semibold px-3 py-2">${label}</td>`;
+        tbody.appendChild(tr);
+        const sub = document.createElement('tr');
+        sub.className = 'day-subhead text-xs';
+        sub.innerHTML = `
+          <td class="px-3 py-1">項次</td>
+          <td class="px-3 py-1">組次</td>
+          <td class="px-3 py-1">年齡組</td>
+          <td class="px-3 py-1">性別</td>
+          <td class="px-3 py-1">比賽項目</td>
+          <td class="px-3 py-1">平均成績</td>
+          <td class="px-3 py-1">預估開始</td>
+          <td class="px-3 py-1">預估結束</td>
+          <td class="px-3 py-1">實際開始</td>
+          <td class="px-3 py-1">實際結束</td>`;
+        tbody.appendChild(sub);
+      }
+
+      for (let i=0; i<view.length; i++){
+        const g = view[i];
+        if (g.dayLabel && g.dayLabel !== currentDay){ 
+          currentDay = g.dayLabel; 
+          appendDayHeader(currentDay);
+          // 新的一天重新從該天的開始時間計算
+          const dayStartTime = getDayStartTime(g.dayKey);
+          cursor = parseTimeInputToDate(base, dayStartTime);
+        }
+        if (i>0 && view[i-1].dayLabel === g.dayLabel){ const prev = view[i-1]; if (prev.actualEnd) cursor = advanceCursor(prev.actualEnd, turnover, Ls, Le); }
+        cursor = moveOutOfLunch(cursor, Ls, Le);
+        const estStart = new Date(cursor);
+        const estEnd = addSecondsSkippingLunch(estStart, g.avgSeconds, Ls, Le);
+        g.scheduledStart = estStart; g.scheduledEnd = estEnd;
+        const displayEnd = g.actualEnd ?? g.scheduledEnd;
+        cursor = advanceCursor(displayEnd, turnover, Ls, Le);
+
+        const tr = document.createElement('tr');
+        tr.dataset.gindex = groups.indexOf(g);
+        tr.id = `row-${g.eventNo}-${g.heatNum}-${g.heatTotal}`;
+        tr.innerHTML = `
+          <td class="px-3 py-2">${g.eventNo}</td>
+          <td class="px-3 py-2">${g.heatNum}/${g.heatTotal}</td>
+          <td class="px-3 py-2">${g.ageGroup||''}</td>
+          <td class="px-3 py-2">${g.gender||''}</td>
+          <td class="px-3 py-2">${g.eventType||''}</td>
+          <td class="px-3 py-2 font-mono">${mmss(g.avgSeconds)}</td>
+          <td class="px-3 py-2 font-mono">${fmtHM(g.scheduledStart)}</td>
+          <td class="px-3 py-2 font-mono">${fmtHM(g.scheduledEnd)}</td>
+          <td class="px-3 py-1"><input type="time" class="actualStart border rounded px-2 py-1" value="${g.actualStart?fmtHM(g.actualStart):''}"></td>
+          <td class="px-3 py-1"><input type="time" class="actualEnd border rounded px-2 py-1" value="${g.actualEnd?fmtHM(g.actualEnd):''}"></td>`;
+        tbody.appendChild(tr);
+      }
+
+      attachRowHandlers();
+      refreshHighlight();
+      updateJumpSelect();
+    }
+
+    function mmss(s){ if (s==null || isNaN(s)) return ''; const mm = Math.floor(s/60); const ss = (s - mm*60).toFixed(2).padStart(5,'0'); return `${pad2(mm)}:${ss}`; }
+
+    function attachRowHandlers(){
+      const base = new Date();
+      const Ls = parseTimeInputToDate(base, document.getElementById('lunchStart').value);
+      const Le = parseTimeInputToDate(base, document.getElementById('lunchEnd').value);
+      document.querySelectorAll('#scheduleBody tr').forEach(tr => {
+        const gi = +tr.dataset.gindex; if (isNaN(gi)) return;
+        const g = groups[gi];
+        const as = tr.querySelector('input.actualStart');
+        const ae = tr.querySelector('input.actualEnd');
+        function setActual(which, hhmm){ if (!hhmm){ g[which] = undefined; return; } let d = parseTimeInputToDate(new Date(), hhmm); d = moveOutOfLunch(d, Ls, Le); g[which] = d; }
+        if (as) as.addEventListener('change', e=>{ setActual('actualStart', e.target.value); recomputeSchedule(); });
+        if (ae) ae.addEventListener('change', e=>{ setActual('actualEnd', e.target.value); recomputeSchedule(); });
+      });
+    }
+
+    function refreshHighlight(){
+      if (!groups.length) return;
+      const now = new Date();
+      document.querySelectorAll('#scheduleBody tr').forEach(tr => tr.classList.remove('current-row'));
+      groups.forEach((g)=>{
+        const start = g.actualStart ?? g.scheduledStart;
+        const end   = g.actualEnd   ?? g.scheduledEnd;
+        if (start && end && now >= start && now < end){
+          const tr = document.getElementById(`row-${g.eventNo}-${g.heatNum}-${g.heatTotal}`);
+          if (tr) tr.classList.add('current-row');
+        }
+      });
+    }
+
+    function updateJumpSelect(){
+      const sel = document.getElementById('jumpSelect'); sel.innerHTML = '';
+      const daySel = document.getElementById('daySelect').value;
+      const src = daySel ? groups.filter(g=>g.dayKey===daySel) : groups;
+      src.forEach((g)=>{ const opt=document.createElement('option'); opt.value=`${g.eventNo}|${g.heatNum}/${g.heatTotal}`; opt.textContent=`${g.dayLabel} 項次${g.eventNo} 組${g.heatNum}/${g.heatTotal}`; sel.appendChild(opt); });
+      sel.onchange = function(){ const val=this.value; if(!val) return; const [ev, heat]=val.split('|'); const [hn, ht]=heat.split('/'); const row=document.getElementById(`row-${ev}-${hn}-${ht}`); if(row){ row.scrollIntoView({behavior:'smooth',block:'center'}); row.classList.add('bg-yellow-100'); setTimeout(()=>row.classList.remove('bg-yellow-100'),1500); } };
+    }
+
+    // ===== 綁定事件與時鐘 =====
+    setInterval(()=>{ document.getElementById('now').textContent = fmtHMS(new Date()); refreshHighlight(); }, 1000);
+    
+    // 預設賽程載入按鈕
+    document.getElementById('loadDefaultBtn').addEventListener('click', async () => {
+      const btn = document.getElementById('loadDefaultBtn');
+      const originalText = btn.textContent;
+      btn.textContent = '載入中...';
+      btn.disabled = true;
+      
+      await loadDefaultExcel();
+      
+      btn.textContent = originalText;
+      btn.disabled = false;
+    });
+    
+    // 手動檔案上傳
+    document.getElementById('fileInput').addEventListener('change', async e => { 
+      const f=e.target.files?.[0]; 
+      if(!f) return; 
+      try{ 
+        await handleFile(f); 
+      } catch(err){ 
+        alert('讀檔失敗：'+err.message); 
+      } 
+    });
+    
+    // 控制項變更事件
+    ;['turnover','lunchStart','lunchEnd','fallback','daySelect'].forEach(id=>{ 
+      document.getElementById(id).addEventListener('change', ()=>{ 
+        if(groups.length) recomputeSchedule(); 
+      }); 
+    });
+    
+    // 頁面載入時自動嘗試載入預設Excel檔案
+    window.addEventListener('load', async () => {
+      setTimeout(async () => {
+        const success = await loadDefaultExcel();
+        if (success) {
+          console.log('預設賽程自動載入成功');
+        } else {
+          console.log('預設賽程不存在，等待手動上傳');
+        }
+      }, 500);
+    });
+  </script>
+</body>
+</html>
